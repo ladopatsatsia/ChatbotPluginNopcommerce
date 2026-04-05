@@ -1,0 +1,141 @@
+@model Nop.Plugin.Misc.AIChatbot.Models.MembershipOverviewModel
+
+@{
+    Layout = "_AdminLayout";
+    ViewBag.Title = "AI Chatbot Memberships";
+}
+
+<div class="content-header clearfix">
+    <h1 class="float-left">AI Chatbot Membership Plans</h1>
+    <div class="float-right">
+        <a class="btn btn-secondary" asp-controller="AIChatbot" asp-action="Configure">Back to Chatbot Settings</a>
+    </div>
+</div>
+
+<section class="content">
+    <div class="container-fluid">
+        <div class="card card-default">
+            <div class="card-header">Create Membership Plan</div>
+            <div class="card-body">
+                <form asp-controller="AIChatbot" asp-action="CreateOrUpdatePlan" method="post">
+                    <div class="form-group row">
+                        <div class="col-md-3"><label>Name</label></div>
+                        <div class="col-md-9"><input name="Name" class="form-control" /></div>
+                    </div>
+                    <div class="form-group row">
+                        <div class="col-md-3"><label>Description</label></div>
+                        <div class="col-md-9"><textarea name="Description" class="form-control" rows="3"></textarea></div>
+                    </div>
+                    <div class="form-group row">
+                        <div class="col-md-3"><label>Price</label></div>
+                        <div class="col-md-3"><input name="Price" class="form-control" value="0" /></div>
+                        <div class="col-md-3"><label>Duration</label></div>
+                        <div class="col-md-3"><input name="DurationValue" class="form-control" value="30" /></div>
+                    </div>
+                    <div class="form-group row">
+                        <div class="col-md-3"><label>Duration Unit</label></div>
+                        <div class="col-md-3">
+                            <select name="DurationUnitId" class="form-control">
+                                <option value="1">Days</option>
+                                <option value="2" selected>Months</option>
+                                <option value="3">Years</option>
+                            </select>
+                        </div>
+                        <div class="col-md-3"><label>Mapped Product ID</label></div>
+                        <div class="col-md-3"><input name="ProductId" class="form-control" value="0" /></div>
+                    </div>
+                    <div class="form-group row">
+                        <div class="col-md-3"><label>Display Order</label></div>
+                        <div class="col-md-3"><input name="DisplayOrder" class="form-control" value="0" /></div>
+                        <div class="col-md-6">
+                            <div class="form-check mt-2">
+                                <input class="form-check-input" type="checkbox" name="IsActive" value="true" checked />
+                                <label class="form-check-label">Active</label>
+                            </div>
+                            <div class="form-check mt-2">
+                                <input class="form-check-input" type="checkbox" name="AllowRenewal" value="true" checked />
+                                <label class="form-check-label">Allow renewal</label>
+                            </div>
+                            <div class="form-check mt-2">
+                                <input class="form-check-input" type="checkbox" name="GrantsChatbotAccess" value="true" checked />
+                                <label class="form-check-label">Grants chatbot access</label>
+                            </div>
+                        </div>
+                    </div>
+                    <div class="form-group row">
+                        <div class="col-md-9 offset-md-3">
+                            <button type="submit" class="btn btn-primary">Save Plan</button>
+                        </div>
+                    </div>
+                </form>
+            </div>
+        </div>
+
+        <div class="card card-default">
+            <div class="card-header">Existing Plans</div>
+            <div class="card-body">
+                <table class="table table-bordered table-striped">
+                    <thead>
+                        <tr>
+                            <th>Name</th>
+                            <th>Price</th>
+                            <th>Duration</th>
+                            <th>Product ID</th>
+                            <th>Chatbot Access</th>
+                            <th>Active</th>
+                            <th></th>
+                        </tr>
+                    </thead>
+                    <tbody>
+                    @foreach (var plan in Model.Plans)
+                    {
+                        <tr>
+                            <td>@plan.Name</td>
+                            <td>@plan.Price</td>
+                            <td>@plan.DurationValue / @plan.DurationUnitId</td>
+                            <td>@plan.ProductId</td>
+                            <td>@(plan.GrantsChatbotAccess ? "Yes" : "No")</td>
+                            <td>@(plan.IsActive ? "Yes" : "No")</td>
+                            <td>
+                                <form asp-controller="AIChatbot" asp-action="DeletePlan" method="post">
+                                    <input type="hidden" name="id" value="@plan.Id" />
+                                    <button type="submit" class="btn btn-sm btn-danger">Delete</button>
+                                </form>
+                            </td>
+                        </tr>
+                    }
+                    </tbody>
+                </table>
+            </div>
+        </div>
+
+        <div class="card card-default">
+            <div class="card-header">Recent Customer Memberships</div>
+            <div class="card-body">
+                <table class="table table-bordered table-striped">
+                    <thead>
+                        <tr>
+                            <th>Customer</th>
+                            <th>Plan</th>
+                            <th>Status</th>
+                            <th>Start</th>
+                            <th>End</th>
+                        </tr>
+                    </thead>
+                    <tbody>
+                    @foreach (var membership in Model.Memberships)
+                    {
+                        <tr>
+                            <td>@membership.CustomerEmail</td>
+                            <td>@membership.PlanName</td>
+                            <td>@membership.Status</td>
+                            <td>@membership.StartDateUtc</td>
+                            <td>@membership.EndDateUtc</td>
+                        </tr>
+                    }
+                    </tbody>
+                </table>
+            </div>
+        </div>
+    </div>
+</section>

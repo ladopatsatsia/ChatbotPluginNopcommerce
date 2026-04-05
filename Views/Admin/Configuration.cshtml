@@ -1,0 +1,221 @@
+@model Nop.Plugin.Misc.AIChatbot.Models.ConfigurationModel
+@using Nop.Plugin.Misc.AIChatbot.Domain
+@using Nop.Plugin.Misc.AIChatbot.Models
+@using Nop.Web.Framework.Extensions
+
+@{
+    Layout = "_ConfigurePlugin";
+    ViewBag.Title = "AI Chatbot (Gemini) Configuration";
+    var status = (PluginLicenseStatus)Model.LicenseStatusId;
+    var statusClass = status == PluginLicenseStatus.Active ? "text-success" : "text-danger";
+}
+
+<div class="content-header clearfix">
+    <h1 class="float-left">@ViewBag.Title</h1>
+</div>
+
+<section class="content">
+    <div class="container-fluid">
+        <div class="card card-default">
+            <div class="card-header">Plugin License</div>
+            <div class="card-body">
+                <div class="form-group row">
+                    <div class="col-md-3"><label>Status</label></div>
+                    <div class="col-md-9">
+                        <div class="form-text-row @statusClass"><strong>@status</strong></div>
+                        <small class="text-muted">@Model.LicenseStatusMessage</small>
+                    </div>
+                </div>
+                <div class="form-group row">
+                    <div class="col-md-3"><label>Installation ID</label></div>
+                    <div class="col-md-9"><div class="form-text-row">@Model.InstallationGuid</div></div>
+                </div>
+                <div class="form-group row">
+                    <div class="col-md-3"><label>Licensed Domain</label></div>
+                    <div class="col-md-9"><div class="form-text-row">@(!string.IsNullOrWhiteSpace(Model.LicensedDomain) ? Model.LicensedDomain : "-")</div></div>
+                </div>
+                <div class="form-group row">
+                    <div class="col-md-3"><label>Licensed Customer</label></div>
+                    <div class="col-md-9"><div class="form-text-row">@(!string.IsNullOrWhiteSpace(Model.LicenseCustomerName) ? Model.LicenseCustomerName : "-")</div></div>
+                </div>
+                <div class="form-group row">
+                    <div class="col-md-3"><label>Plan</label></div>
+                    <div class="col-md-9"><div class="form-text-row">@(!string.IsNullOrWhiteSpace(Model.LicensePlanName) ? Model.LicensePlanName : "-")</div></div>
+                </div>
+                <div class="form-group row">
+                    <div class="col-md-3"><label>Subscription Expires</label></div>
+                    <div class="col-md-9"><div class="form-text-row">@Model.SubscriptionExpiresOnUtc</div></div>
+                </div>
+                <div class="form-group row">
+                    <div class="col-md-3"><label>Last Validated</label></div>
+                    <div class="col-md-9"><div class="form-text-row">@Model.LastValidatedOnUtc</div></div>
+                </div>
+            </div>
+        </div>
+
+        <form id="license-settings-form" asp-controller="AIChatbot" asp-action="Configure" method="post">
+            <div class="content-header clearfix">
+                <div class="float-right">
+                    <button type="submit"
+                            formaction="@Url.Action("ValidateLicense", "AIChatbot")"
+                            formmethod="post"
+                            class="btn btn-primary">
+                        Validate License
+                    </button>
+                    <a class="btn btn-outline-success ml-2" href="@Model.BuySubscriptionUrl" target="_blank" rel="noopener noreferrer">Buy / Renew Subscription</a>
+                </div>
+            </div>
+
+            <div class="card card-default">
+                <div class="card-header">License Setup</div>
+                <div class="card-body">
+                    <div class="form-group row">
+                        <div class="col-md-3"><label>Gemini API Key</label></div>
+                        <div class="col-md-9">
+                            <input asp-for="GeminiApiKey" class="form-control" autocomplete="off" />
+                            <small class="text-muted">Paste your Gemini API key here so the chatbot can call the model.</small>
+                        </div>
+                    </div>
+                    <div class="form-group row">
+                        <div class="col-md-3"><label>License Key</label></div>
+                        <div class="col-md-9">
+                            <textarea asp-for="LicenseKey" class="form-control" rows="4"></textarea>
+                            <small class="text-muted">Paste the subscription token you received after purchase.</small>
+                        </div>
+                    </div>
+                </div>
+            </div>
+
+            <div class="card card-default">
+                <div class="card-header">Chatbot Appearance & Personality</div>
+                <div class="card-body">
+                    @(await Html.LocalizedEditorAsync<ConfigurationModel, ConfigurationLocalizedModel>("aichatbot-localized",
+                        @<div>
+                            <div class="form-group row">
+                                <div class="col-md-3"><label>Bot Name</label></div>
+                                <div class="col-md-9">
+                                    <input asp-for="@Model.Locales[item].BotName" class="form-control" />
+                                    <span asp-validation-for="@Model.Locales[item].BotName"></span>
+                                </div>
+                            </div>
+                            <div class="form-group row">
+                                <div class="col-md-3"><label>Welcome Message</label></div>
+                                <div class="col-md-9">
+                                    <textarea asp-for="@Model.Locales[item].WelcomeMessage" class="form-control" rows="2"></textarea>
+                                    <span asp-validation-for="@Model.Locales[item].WelcomeMessage"></span>
+                                </div>
+                            </div>
+                            <div class="form-group row">
+                                <div class="col-md-3"><label>Thinking Message</label></div>
+                                <div class="col-md-9">
+                                    <input asp-for="@Model.Locales[item].ThinkingMessage" class="form-control" />
+                                    <span asp-validation-for="@Model.Locales[item].ThinkingMessage"></span>
+                                </div>
+                            </div>
+                            <div class="form-group row">
+                                <div class="col-md-3"><label>Input Placeholder</label></div>
+                                <div class="col-md-9">
+                                    <input asp-for="@Model.Locales[item].InputPlaceholder" class="form-control" />
+                                    <span asp-validation-for="@Model.Locales[item].InputPlaceholder"></span>
+                                </div>
+                            </div>
+                            <div class="form-group row">
+                                <div class="col-md-3"><label>View Product Button Text</label></div>
+                                <div class="col-md-9">
+                                    <input asp-for="@Model.Locales[item].ViewProductButtonText" class="form-control" />
+                                    <span asp-validation-for="@Model.Locales[item].ViewProductButtonText"></span>
+                                </div>
+                            </div>
+                            <div class="form-group row">
+                                <div class="col-md-3"><label>Connection Error Message</label></div>
+                                <div class="col-md-9">
+                                    <input asp-for="@Model.Locales[item].ConnectionErrorMessage" class="form-control" />
+                                    <span asp-validation-for="@Model.Locales[item].ConnectionErrorMessage"></span>
+                                </div>
+                            </div>
+                            <div class="form-group row">
+                                <div class="col-md-3"><label>License Required Message</label></div>
+                                <div class="col-md-9">
+                                    <input asp-for="@Model.Locales[item].LicenseRequiredMessage" class="form-control" />
+                                    <span asp-validation-for="@Model.Locales[item].LicenseRequiredMessage"></span>
+                                </div>
+                            </div>
+                            <input type="hidden" asp-for="@Model.Locales[item].LanguageId" />
+                        </div>,
+                        @<div>
+                            <div class="form-group row">
+                                <div class="col-md-3"><label>Bot Name</label></div>
+                                <div class="col-md-9"><input asp-for="BotName" class="form-control" /></div>
+                            </div>
+                            <div class="form-group row">
+                                <div class="col-md-3"><label>Welcome Message</label></div>
+                                <div class="col-md-9"><textarea asp-for="WelcomeMessage" class="form-control" rows="2"></textarea></div>
+                            </div>
+                            <div class="form-group row">
+                                <div class="col-md-3"><label>Thinking Message</label></div>
+                                <div class="col-md-9"><input asp-for="ThinkingMessage" class="form-control" /></div>
+                            </div>
+                            <div class="form-group row">
+                                <div class="col-md-3"><label>Input Placeholder</label></div>
+                                <div class="col-md-9"><input asp-for="InputPlaceholder" class="form-control" /></div>
+                            </div>
+                            <div class="form-group row">
+                                <div class="col-md-3"><label>View Product Button Text</label></div>
+                                <div class="col-md-9"><input asp-for="ViewProductButtonText" class="form-control" /></div>
+                            </div>
+                            <div class="form-group row">
+                                <div class="col-md-3"><label>Connection Error Message</label></div>
+                                <div class="col-md-9"><input asp-for="ConnectionErrorMessage" class="form-control" /></div>
+                            </div>
+                            <div class="form-group row">
+                                <div class="col-md-3"><label>License Required Message</label></div>
+                                <div class="col-md-9"><input asp-for="LicenseRequiredMessage" class="form-control" /></div>
+                            </div>
+                        </div>,
+                        true
+                    ))
+
+                    <div class="form-group row">
+                        <div class="col-md-3"><label>System Instructions (Prompt)</label></div>
+                        <div class="col-md-9">
+                            <textarea asp-for="SystemPrompt" class="form-control" rows="4"></textarea>
+                            <small class="text-muted">Tell the AI how to behave and what its goals are.</small>
+                        </div>
+                    </div>
+                    <div class="form-group row">
+                        <div class="col-md-3"><label>Enable Auto Language Detection</label></div>
+                        <div class="col-md-9"><input asp-for="EnableAutoLanguageDetection" type="checkbox" /></div>
+                    </div>
+                    <div class="form-group row">
+                        <div class="col-md-3"><label>Theme Color (Hex)</label></div>
+                        <div class="col-md-9">
+                            <input asp-for="ThemeColor" class="form-control" type="color" style="width: 100px; padding: 0;" />
+                        </div>
+                    </div>
+                </div>
+            </div>
+
+            <div class="card card-default">
+                <div class="card-header">Knowledge Base (Manual Learning)</div>
+                <div class="card-body">
+                    <div class="form-group row">
+                        <div class="col-md-3"><label>Custom Knowledge Base</label></div>
+                        <div class="col-md-9">
+                            <textarea asp-for="CustomKnowledgeBase" class="form-control" rows="10"></textarea>
+                            <small class="text-muted">Paste specific instructions, FAQ, or store documentation here for the AI to "learn".</small>
+                        </div>
+                    </div>
+                </div>
+            </div>
+
+            <div class="content-header clearfix">
+                <div class="float-right">
+                    <button type="submit" name="save" class="btn btn-primary">
+                        <i class="far fa-save"></i>
+                        Save Settings
+                    </button>
+                </div>
+            </div>
+        </form>
+    </div>
+</section>

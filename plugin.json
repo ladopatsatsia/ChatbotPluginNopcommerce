@@ -1,0 +1,11 @@
+{
+  "Group": "Misc",
+  "FriendlyName": "AI Chatbot (Gemini)",
+  "SystemName": "Misc.AIChatbot",
+  "Version": "1.00",
+  "SupportedVersions": [ "4.70" ],
+  "Author": "Antigravity AI",
+  "DisplayOrder": 1,
+  "FileName": "Nop.Plugin.Misc.AIChatbot.dll",
+  "Description": "AI-powered chatbot for nopCommerce using Google Gemini. Features: auto-learning, memory, and multi-language support."
+}
