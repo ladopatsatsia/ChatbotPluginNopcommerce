@@ -3,6 +3,16 @@
 <link rel="stylesheet" href="~/Plugins/Misc.AIChatbot/Content/styles.css" />
 <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&display=swap" rel="stylesheet" />
 
+@{
+    var themeColor = string.IsNullOrWhiteSpace(Model.ThemeColor) ? "#2563eb" : Model.ThemeColor;
+}
+
+<style>
+    #ai-chatbot-container {
+        --chatbot-primary: @themeColor;
+    }
+</style>
+
 <div id="ai-chatbot-container">
     <div id="ai-chat-window">
         <div id="ai-chat-header">

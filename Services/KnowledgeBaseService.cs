@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Collections.Generic;
 using System.Globalization;
 using System.Linq;
@@ -18,10 +18,33 @@ using Nop.Services.Topics;
 
 namespace Nop.Plugin.Misc.AIChatbot.Services
 {
-    public class KnowledgeBaseService : IKnowledgeBaseService
+    public class KnowledgeBaseService : IKnowledgeBaseService       
     {
         private const int MaxProductsInContext = 8;
         private const int MaxTopicsInContext = 5;
+
+        private static readonly Regex HtmlTagRegex = new(@"<.*?>", RegexOptions.Compiled);
+        private static readonly Regex WhitespaceRegex = new(@"\s+", RegexOptions.Compiled);
+        private static readonly Regex PriceRangeRegex = new(@"(?<min>\d+[.,]?\d*)\s*(ლ|lari|gel)?\s*[-–]\s*(?<max>\d+[.,]?\d*)", RegexOptions.Compiled);
+        private static readonly Regex MaxPriceRegex = new(@"(?<value>\d+[.,]?\d*)\s*(ლ|lari|gel)?\s*(მდე|ჩათვლით|ზე ნაკლებ|under|below|less than|max)", RegexOptions.Compiled);
+        private static readonly Regex MinPriceRegex = new(@"(over|above|from|starting at|მეტი|ზემოთ|დან)\s*(?<value>\d+[.,]?\d*)", RegexOptions.Compiled);
+
+        /// <summary>
+        /// Common stop words filtered out of token matching to prevent false positives.
+        /// E.g. "I need a new phone case" should not match products containing "new" or "need".
+        /// </summary>
+        private static readonly HashSet<string> StopWords = new(StringComparer.OrdinalIgnoreCase)
+        {
+            "the", "and", "for", "are", "but", "not", "you", "all", "can", "had",
+            "her", "was", "one", "our", "out", "has", "have", "been", "some", "them",
+            "than", "its", "over", "such", "that", "this", "with", "will", "each",
+            "from", "they", "would", "there", "their", "what", "about", "which",
+            "when", "make", "like", "how", "could", "into", "then", "also",
+            "any", "very", "just", "may", "new", "need", "want", "get", "got",
+            "let", "here", "more", "does", "did", "who", "where", "why",
+            "show", "give", "look", "find", "tell", "good", "best", "much",
+            "really", "please", "help", "looking", "something", "anything"
+        };
 
         private readonly ICategoryService _categoryService;
         private readonly IManufacturerService _manufacturerService;
@@ -64,8 +87,11 @@ namespace Nop.Plugin.Misc.AIChatbot.Services
             var currentStore = await _storeContext.GetCurrentStoreAsync();
             var currentCustomer = await _workContext.GetCurrentCustomerAsync();
 
-            var searchQuery = BuildSearchQuery(userMessage, history);
-            var preference = ExtractPreferenceProfile(searchQuery);
+            // Use only current message for DB product search to avoid noisy false matches.
+            // History context is only used for preference extraction (budget, intent, etc.)
+            var searchQuery = userMessage?.Trim() ?? string.Empty;
+            var preferenceContext = BuildPreferenceContext(userMessage, history);
+            var preference = ExtractPreferenceProfile(preferenceContext);
 
             var contextBuilder = new StringBuilder();
 
@@ -81,7 +107,8 @@ namespace Nop.Plugin.Misc.AIChatbot.Services
             var relevantTopics = await GetRelevantTopicsAsync(currentStore.Id, searchQuery);
             AppendTopics(contextBuilder, relevantTopics);
 
-            var relevantProducts = await GetRelevantProductsAsync(searchQuery, currentStore.Id, currentCustomer, preference);
+            // Pass the already-resolved store and customer to avoid redundant service calls per product
+            var relevantProducts = await GetRelevantProductsAsync(searchQuery, currentStore.Id, currentCustomer, preference, currentStore);
             AppendProductMatches(contextBuilder, relevantProducts);
 
             contextBuilder.AppendLine("---- RESPONSE RULES ----");
@@ -111,70 +138,102 @@ namespace Nop.Plugin.Misc.AIChatbot.Services
             };
         }
 
-        private async Task<IList<ProductMatchResult>> GetRelevantProductsAsync(string searchQuery, int storeId, Customer customer, PreferenceProfile preference)
+        private async Task<IList<ProductMatchResult>> GetRelevantProductsAsync(
+            string searchQuery, int storeId, Customer customer, PreferenceProfile preference, Nop.Core.Domain.Stores.Store currentStore)
         {
             var allCategories = await _categoryService.GetAllCategoriesAsync(storeId, showHidden: false);
             var allManufacturers = await _manufacturerService.GetAllManufacturersAsync(storeId: storeId, showHidden: false, pageSize: 500);
 
-            var matchedCategories = allCategories
+            var matchedCategoryIds = allCategories
                 .Where(category => MatchesUserNeed(category.Name, searchQuery) || MatchesUserNeed(category.Description, searchQuery))
-                .Take(5)
+                .Take(3)
+                .Select(c => c.Id)
                 .ToList();
 
-            var matchedManufacturers = allManufacturers
+            var matchedManufacturerIds = allManufacturers
                 .Where(manufacturer => MatchesUserNeed(manufacturer.Name, searchQuery) || MatchesUserNeed(manufacturer.Description, searchQuery))
-                .Take(5)
+                .Take(3)
+                .Select(m => m.Id)
                 .ToList();
 
             var candidateProducts = new Dictionary<int, Product>();
 
-            async Task AddSearchResultsAsync(string keywords, IList<int> categoryIds = null, IList<int> manufacturerIds = null, int pageSize = 12)
+            void AddProducts(IEnumerable<Product> products)
             {
-                var products = await _productService.SearchProductsAsync(
-                    keywords: keywords,
-                    categoryIds: categoryIds,
-                    manufacturerIds: manufacturerIds,
+                foreach (var product in products)
+                    candidateProducts.TryAdd(product.Id, product);
+            }
+
+            // Primary keyword search (broad)
+            var keywordResults = await _productService.SearchProductsAsync(
+                keywords: searchQuery,
+                searchDescriptions: true,
+                searchManufacturerPartNumber: true,
+                searchProductTags: true,
+                visibleIndividuallyOnly: true,
+                storeId: storeId,
+                showHidden: false,
+                pageSize: 16);
+            AddProducts(keywordResults);
+
+            // Category-filtered search (single call with all matched category IDs)
+            if (matchedCategoryIds.Any())
+            {
+                var categoryResults = await _productService.SearchProductsAsync(
+                    keywords: searchQuery,
+                    categoryIds: matchedCategoryIds,
                     searchDescriptions: true,
-                    searchManufacturerPartNumber: true,
-                    searchProductTags: true,
                     visibleIndividuallyOnly: true,
                     storeId: storeId,
                     showHidden: false,
-                    pageSize: pageSize);
-
-                foreach (var product in products)
-                {
-                    if (!candidateProducts.ContainsKey(product.Id))
-                        candidateProducts[product.Id] = product;
-                }
+                    pageSize: 10);
+                AddProducts(categoryResults);
             }
 
-            await AddSearchResultsAsync(searchQuery, pageSize: 14);
-
-            foreach (var category in matchedCategories.Take(3))
+            // Manufacturer-filtered search (single call with all matched manufacturer IDs)
+            if (matchedManufacturerIds.Any())
             {
-                await AddSearchResultsAsync(searchQuery, categoryIds: new List<int> { category.Id }, pageSize: 6);
-                await AddSearchResultsAsync(null, categoryIds: new List<int> { category.Id }, pageSize: 6);
+                var manufacturerResults = await _productService.SearchProductsAsync(
+                    keywords: searchQuery,
+                    manufacturerIds: matchedManufacturerIds,
+                    searchDescriptions: true,
+                    visibleIndividuallyOnly: true,
+                    storeId: storeId,
+                    showHidden: false,
+                    pageSize: 10);
+                AddProducts(manufacturerResults);
             }
 
-            foreach (var manufacturer in matchedManufacturers.Take(3))
-            {
-                await AddSearchResultsAsync(searchQuery, manufacturerIds: new List<int> { manufacturer.Id }, pageSize: 6);
-                await AddSearchResultsAsync(null, manufacturerIds: new List<int> { manufacturer.Id }, pageSize: 6);
-            }
-
+            // Fallback: if no matches at all, get popular products
             if (!candidateProducts.Any())
             {
-                await AddSearchResultsAsync(null, pageSize: 10);
+                var fallbackResults = await _productService.SearchProductsAsync(
+                    visibleIndividuallyOnly: true,
+                    storeId: storeId,
+                    showHidden: false,
+                    pageSize: 10);
+                AddProducts(fallbackResults);
             }
 
             var matchResults = new List<ProductMatchResult>();
 
             foreach (var product in candidateProducts.Values.Take(20))
             {
-                var match = await BuildProductMatchResultAsync(product, customer, storeId, searchQuery, preference);
-                if (match.Score > 0 || matchResults.Count < MaxProductsInContext)
+                // Pass the already-resolved store — avoids N redundant GetCurrentStoreAsync() calls
+                var match = await BuildProductMatchResultAsync(product, customer, storeId, searchQuery, preference, currentStore);
+                // Only include products with a positive score; the fallback DB search handles empty result sets
+                if (match.Score > 0)
                     matchResults.Add(match);
+            }
+
+            // If scoring filtered everything out (e.g. fallback products), include the top candidates anyway
+            if (!matchResults.Any())
+            {
+                foreach (var product in candidateProducts.Values.Take(MaxProductsInContext))
+                {
+                    var match = await BuildProductMatchResultAsync(product, customer, storeId, searchQuery, preference, currentStore);
+                    matchResults.Add(match);
+                }
             }
 
             return matchResults
@@ -184,7 +243,10 @@ namespace Nop.Plugin.Misc.AIChatbot.Services
                 .ToList();
         }
 
-        private async Task<ProductMatchResult> BuildProductMatchResultAsync(Product product, Customer customer, int storeId, string searchQuery, PreferenceProfile preference)
+        /// <param name="currentStore">Pre-resolved store — passed in to avoid redundant GetCurrentStoreAsync() calls per product.</param>
+        private async Task<ProductMatchResult> BuildProductMatchResultAsync(
+            Product product, Customer customer, int storeId, string searchQuery, PreferenceProfile preference,
+            Nop.Core.Domain.Stores.Store currentStore)
         {
             var match = new ProductMatchResult
             {
@@ -193,7 +255,6 @@ namespace Nop.Plugin.Misc.AIChatbot.Services
                 Score = 0
             };
 
-            var currentStore = await _storeContext.GetCurrentStoreAsync();
             var categoryMappings = await _categoryService.GetProductCategoriesByProductIdAsync(product.Id);
             var categories = categoryMappings.Any()
                 ? await _categoryService.GetCategoriesByIdsAsync(categoryMappings.Select(mapping => mapping.CategoryId).Distinct().ToArray())
@@ -269,7 +330,7 @@ namespace Nop.Plugin.Misc.AIChatbot.Services
 
             var tokens = normalizedQuery
                 .Split(' ', StringSplitOptions.RemoveEmptyEntries)
-                .Where(token => token.Length >= 3)
+                .Where(token => token.Length >= 3 && !StopWords.Contains(token))
                 .Distinct()
                 .ToList();
 
@@ -296,6 +357,7 @@ namespace Nop.Plugin.Misc.AIChatbot.Services
                 match.Reasons.Add("Has customer review activity");
             }
 
+            // Use the pre-resolved store — no extra service call needed
             var (_, finalPrice, _, _) = await _priceCalculationService.GetFinalPriceAsync(product, customer, currentStore, includeDiscounts: true);
             match.FinalPrice = finalPrice;
 
@@ -341,18 +403,29 @@ namespace Nop.Plugin.Misc.AIChatbot.Services
 
         private async Task<IList<TopicContext>> GetRelevantTopicsAsync(int storeId, string searchQuery)
         {
-            var topics = (await _topicService.GetAllTopicsAsync(storeId, searchQuery, showHidden: false)).ToList();
-            var fallbackSystemNames = new[] { "shippinginfo", "contactus", "privacyinfo", "conditionsofuse", "aboutus" };
+            // Single DB call — fetch all topics once, then filter in memory
             var allTopics = await _topicService.GetAllTopicsAsync(storeId, showHidden: false);
 
-            foreach (var systemName in fallbackSystemNames)
-            {
-                var fallbackTopic = allTopics.FirstOrDefault(topic =>
-                    topic.SystemName?.Equals(systemName, StringComparison.InvariantCultureIgnoreCase) == true);
+            var fallbackSystemNames = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
+                { "shippinginfo", "contactus", "privacyinfo", "conditionsofuse", "aboutus" };
 
-                if (fallbackTopic != null && topics.All(existing => existing.Id != fallbackTopic.Id))
-                    topics.Add(fallbackTopic);
+            // Collect keyword-matched topics + fallback policy topics (deduplicated)
+            var topicSet = new Dictionary<int, Topic>();
+
+            foreach (var topic in allTopics)
+            {
+                var isKeywordMatch = ContainsStrongMatch(topic.Title, searchQuery)
+                    || ContainsStrongMatch(topic.SystemName, searchQuery)
+                    || ContainsStrongMatch(topic.Body, searchQuery);
+
+                var isFallback = !string.IsNullOrWhiteSpace(topic.SystemName)
+                    && fallbackSystemNames.Contains(topic.SystemName);
+
+                if (isKeywordMatch || isFallback)
+                    topicSet.TryAdd(topic.Id, topic);
             }
+
+            var topics = topicSet.Values.ToList();
 
             var rankedTopics = topics
                 .Select(topic => new
@@ -523,7 +596,11 @@ namespace Nop.Plugin.Misc.AIChatbot.Services
             return "Out of stock or needs confirmation";
         }
 
-        private static string BuildSearchQuery(string userMessage, IList<ChatMessageDto> history)
+        /// <summary>
+        /// Builds a combined text from recent user messages for preference extraction only
+        /// (budget, intent, brand signals). This is NOT used as the DB product search keyword.
+        /// </summary>
+        private static string BuildPreferenceContext(string userMessage, IList<ChatMessageDto> history)
         {
             var latestUserMessages = history?
                 .Where(message => message.Role == "user" && !string.IsNullOrWhiteSpace(message.Content))
@@ -541,7 +618,7 @@ namespace Nop.Plugin.Misc.AIChatbot.Services
             var profile = new PreferenceProfile { RawQuery = query };
             var normalized = Normalize(query);
 
-            var rangeMatch = Regex.Match(normalized, @"(?<min>\d+[.,]?\d*)\s*(ლ|lari|gel)?\s*[-–]\s*(?<max>\d+[.,]?\d*)");
+            var rangeMatch = PriceRangeRegex.Match(normalized);
             if (rangeMatch.Success)
             {
                 profile.MinPrice = ParseDecimal(rangeMatch.Groups["min"].Value);
@@ -550,14 +627,14 @@ namespace Nop.Plugin.Misc.AIChatbot.Services
 
             if (!profile.MaxPrice.HasValue)
             {
-                var maxMatch = Regex.Match(normalized, @"(?<value>\d+[.,]?\d*)\s*(ლ|lari|gel)?\s*(მდე|ჩათვლით|ზე ნაკლებ|under|below|less than|max)");
+                var maxMatch = MaxPriceRegex.Match(normalized);
                 if (maxMatch.Success)
                     profile.MaxPrice = ParseDecimal(maxMatch.Groups["value"].Value);
             }
 
             if (!profile.MinPrice.HasValue)
             {
-                var minMatch = Regex.Match(normalized, @"(over|above|from|starting at|მეტი|ზემოთ|დან)\s*(?<value>\d+[.,]?\d*)");
+                var minMatch = MinPriceRegex.Match(normalized);
                 if (minMatch.Success)
                     profile.MinPrice = ParseDecimal(minMatch.Groups["value"].Value);
             }
@@ -607,8 +684,9 @@ namespace Nop.Plugin.Misc.AIChatbot.Services
                 target.Contains(source, StringComparison.InvariantCultureIgnoreCase))
                 return true;
 
+            // Filter out stop words to avoid false positives (e.g. "new" matching "Newsletter")
             var tokens = target.Split(' ', StringSplitOptions.RemoveEmptyEntries)
-                .Where(token => token.Length >= 3)
+                .Where(token => token.Length >= 3 && !StopWords.Contains(token))
                 .Distinct();
 
             return tokens.Any(token => source.Contains(token, StringComparison.InvariantCultureIgnoreCase));
@@ -631,9 +709,9 @@ namespace Nop.Plugin.Misc.AIChatbot.Services
             if (string.IsNullOrWhiteSpace(value))
                 return string.Empty;
 
-            var withoutHtml = Regex.Replace(value, "<.*?>", " ");
+            var withoutHtml = HtmlTagRegex.Replace(value, " ");
             var decoded = WebUtility.HtmlDecode(withoutHtml);
-            return Regex.Replace(decoded ?? string.Empty, @"\s+", " ").Trim();
+            return WhitespaceRegex.Replace(decoded ?? string.Empty, " ").Trim();
         }
 
         private class PreferenceProfile
